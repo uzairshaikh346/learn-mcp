@@ -1,0 +1,15 @@
+{
+  "name": "learn-mcp-step-07",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-14",
+  "alias": {
+  "zod/v4": "zod"
+},
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-07-auth",
+      "database_id": "9da512f2-62e0-47aa-ac96-8a01cbb6eb0d"
+    }
+  ]
+}
