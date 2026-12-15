@@ -1,0 +1,364 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import {
+  registerAppResource,
+  registerAppTool,
+  RESOURCE_MIME_TYPE,
+} from "@modelcontextprotocol/ext-apps/server";
+import { SALES_WIDGET_HTML } from "./widget";
+import { createMcpHandler } from "agents/mcp/server";
+import { env } from "cloudflare:workers";
+import { z } from "zod";
+import { getMigrations } from "better-auth/db/migration";
+import { getAuth } from "./auth";
+import { requireMcpAuth } from "@better-auth/mcp";
+import { currentIdentity, resolveIdentity, runWithIdentity } from "./identity";
+import type { Identity } from "./identity";
+import { consentPage, signInPage } from "./pages";
+import { withDb, withTenantTx } from "./db";
+import { getTenantSettings } from "./tenant";
+import { addPassage, searchPassages } from "./search";
+import {
+  answerBusinessQuestion,
+  BUSINESS_QUESTIONS,
+  compareDesigns,
+  createOrder,
+  describeSchema,
+  DESIGN_COMPARISONS,
+  getSalesSummary,
+  listOrders,
+} from "./sales";
+
+const errorResult = (text: string) => ({
+  isError: true as const,
+  content: [{ type: "text" as const, text }],
+});
+
+function createServer() {
+  const server = new McpServer({ name: "learn-mcp-step-09", version: "1.0.0" });
+  const widgetUri = "ui://stockroom/sales-widget.html";
+
+  registerAppResource(
+    server as never,
+    "sales_widget",
+    widgetUri,
+    { description: "Interactive Stockroom sales summary widget" },
+    async () => ({
+      contents: [
+        {
+          uri: widgetUri,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: SALES_WIDGET_HTML,
+        },
+      ],
+    }),
+  );
+
+  registerAppTool(
+    server as never,
+    "show_sales_widget",
+    {
+      description:
+        "Show an interactive React sales summary widget for the signed-in user's company.",
+      inputSchema: {
+        groupBy: z.enum(["month", "product", "customer"]).default("product"),
+      },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: widgetUri } },
+    },
+    async ({ groupBy }: { groupBy: "month" | "product" | "customer" }) => {
+      const { orgId } = currentIdentity();
+      const result = await withTenantTx(orgId, (client) =>
+        getSalesSummary(client, orgId, groupBy),
+      );
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        structuredContent: result,
+      };
+    },
+  );
+
+  server.registerTool(
+    "describe_schema",
+    {
+      description:
+        "Inspect the Stockroom sales database schema (both the flat staging table and the normalized 3NF tables: customers, categories, products, orders, order_items), including columns and primary/foreign keys.",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const schema = await withDb((client) => describeSchema(client));
+      return {
+        content: [{ type: "text", text: JSON.stringify(schema, null, 2) }],
+        structuredContent: schema,
+      };
+    },
+  );
+
+  server.registerTool(
+    "answer_business_question",
+    {
+      description:
+        "Answer one of ten fixed business questions from the normalized 3NF sales tables for the signed-in user's company.",
+      inputSchema: z.object({
+        question: z.enum(BUSINESS_QUESTIONS).describe("Which named business question to run"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ question }) => {
+      const { orgId } = currentIdentity();
+      const rows = await withDb((client) => answerBusinessQuestion(client, orgId, question));
+      return {
+        content: [{ type: "text", text: JSON.stringify({ question, rows }, null, 2) }],
+        structuredContent: { question, rows },
+      };
+    },
+  );
+
+  server.registerTool(
+    "compare_designs",
+    {
+      description:
+        "Compare the flat staging.flat_sales table against the normalized 3NF tables to show update anomalies, price drift, or revenue totals for the signed-in user's company.",
+      inputSchema: z.object({
+        comparison: z.enum(DESIGN_COMPARISONS).describe("Which design comparison to run"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ comparison }) => {
+      const { orgId } = currentIdentity();
+      const result = await withDb((client) => compareDesigns(client, orgId, comparison));
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        structuredContent: result,
+      };
+    },
+  );
+
+  server.registerTool(
+    "list_orders",
+    {
+      description:
+        "List orders for the signed-in user's company with optional status/customer filters and cursor pagination.",
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(50).default(10).describe("Max orders per page"),
+        cursor: z.number().int().positive().optional().describe("Pass nextCursor from previous page"),
+        status: z.string().max(30).optional().describe("Filter by order status, e.g. completed"),
+        customerEmail: z.string().email().optional().describe("Filter by customer email"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ limit, cursor, status, customerEmail }) => {
+      const { orgId } = currentIdentity();
+      const result = await withTenantTx(orgId, (client) =>
+        listOrders(client, orgId, { limit, cursor, status, customerEmail }),
+      );
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        structuredContent: result,
+      };
+    },
+  );
+
+  server.registerTool(
+    "get_sales_summary",
+    {
+      description:
+        "Return concise sales totals and a breakdown by month, product, or customer for the signed-in user's company.",
+      inputSchema: z.object({
+        groupBy: z.enum(["month", "product", "customer"]).default("month"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ groupBy }) => {
+      const { orgId } = currentIdentity();
+      const result = await withTenantTx(orgId, (client) =>
+        getSalesSummary(client, orgId, groupBy),
+      );
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        structuredContent: result,
+      };
+    },
+  );
+
+  server.registerTool(
+    "create_order",
+    {
+      description:
+        "Create a new order with one or more line items in a single transaction for the signed-in user's company.",
+      inputSchema: z.object({
+        customerEmail: z.string().email().describe("Existing customer email"),
+        items: z
+          .array(
+            z.object({
+              productName: z.string().min(1),
+              quantity: z.number().int().min(1).max(1000),
+            }),
+          )
+          .min(1)
+          .max(20),
+      }),
+      annotations: { destructiveHint: false },
+    },
+    async ({ customerEmail, items }) => {
+      const { orgId } = currentIdentity();
+      try {
+        const order = await withTenantTx(orgId, (client) =>
+          createOrder(client, orgId, customerEmail, items),
+        );
+        return {
+          content: [{ type: "text", text: JSON.stringify(order, null, 2) }],
+          structuredContent: order,
+        };
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Could not create order.");
+      }
+    },
+  );
+
+  server.registerTool(
+    "add_passage",
+    {
+      description:
+        "Embed and store a company knowledge passage in Neon pgvector (1024-dim bge-m3) scoped to the signed-in user's company.",
+      inputSchema: z.object({
+        source: z.string().min(1).max(120).describe("Document or policy source name"),
+        title: z.string().min(1).max(160).describe("Short passage title"),
+        content: z.string().min(1).max(4000).describe("Passage text"),
+      }),
+      annotations: { destructiveHint: false },
+    },
+    async ({ source, title, content }) => {
+      const { orgId } = currentIdentity();
+      const saved = await withTenantTx(orgId, (client) =>
+        addPassage(client, orgId, { source, title, content }),
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(saved, null, 2) }],
+        structuredContent: saved,
+      };
+    },
+  );
+
+  server.registerTool(
+    "search_passages",
+    {
+      description:
+        "Semantic search over the signed-in user's company passages using bge-m3 and pgvector. Cites matching passages or abstains if none meet the similarity threshold.",
+      inputSchema: z.object({
+        query: z.string().min(1).max(500).describe("Natural-language search query"),
+        limit: z.number().int().min(1).max(10).default(5),
+        minScore: z.number().min(0).max(1).default(0.45),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query, limit, minScore }) => {
+      const { orgId } = currentIdentity();
+      const result = await withTenantTx(orgId, (client) =>
+        searchPassages(client, orgId, query, { limit, minScore }),
+      );
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        structuredContent: result,
+      };
+    },
+  );
+
+  server.registerTool(
+    "get_tenant_info",
+    {
+      description:
+        "Return the signed-in user's resolved tenant context (orgId, role, isolation tier, and per-company limits).",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const { orgId, userId, role } = currentIdentity();
+      const settings = getTenantSettings(orgId);
+      const info = { userId, role, ...settings };
+      return {
+        content: [{ type: "text", text: JSON.stringify(info, null, 2) }],
+        structuredContent: info,
+      };
+    },
+  );
+
+  server.registerTool(
+    "list_company_members",
+    {
+      description: "List members of the signed-in user's company (admin only).",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const { orgId, role } = currentIdentity();
+      if (role !== "admin" && role !== "owner") {
+        return errorResult("403 Forbidden: only company admins can list company members.");
+      }
+      const { results } = await env.AUTH_DB.prepare(
+        `SELECT u.id, u.name, u.email, m.role
+         FROM member m JOIN user u ON u.id = m.userId
+         WHERE m.organizationId = ? ORDER BY m.createdAt ASC`,
+      )
+        .bind(orgId)
+        .all<{ id: string; name: string; email: string; role: string }>();
+      return {
+        content: [{ type: "text", text: JSON.stringify(results, null, 2) }],
+        structuredContent: { members: results },
+      };
+    },
+  );
+
+  return server;
+}
+
+const handler = createMcpHandler(createServer);
+
+export function handleMcpAs(identity: Identity, request: Request, env: Env, ctx: ExecutionContext) {
+  return runWithIdentity(identity, () => handler(request, env, ctx));
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    // Better Auth endpoints and the discovery documents under /.well-known
+    if (url.pathname.startsWith("/api/auth") || url.pathname.startsWith("/.well-known/")) {
+      return getAuth().handler(request);
+    }
+    if (url.pathname === "/sign-in") return signInPage();
+    if (url.pathname === "/consent") return consentPage();
+
+    // Dev-only: create the auth tables in the local D1 database.
+    if (url.pathname === "/__migrate" && request.method === "POST") {
+      if (!env.BETTER_AUTH_URL.startsWith("http://localhost")) {
+        return new Response("Not found", { status: 404 });
+      }
+      const { toBeCreated, toBeAdded, runMigrations } = await getMigrations(getAuth().options);
+      await runMigrations();
+      return Response.json({
+        created: toBeCreated.map((t) => t.table),
+        added: toBeAdded.map((t) => t.table),
+      });
+    }
+
+    if (url.pathname === "/mcp") {
+      return requireMcpAuth(
+        getAuth(),
+        async (req, claims) => {
+          const identity = await resolveIdentity(claims as Record<string, unknown>);
+          if (!identity) {
+            return Response.json(
+              { error: "You are not a member of the company this token was issued for." },
+              { status: 403 },
+            );
+          }
+          return runWithIdentity(identity, () => handler(req, env, ctx));
+        },
+        { resource: `${env.BETTER_AUTH_URL}/mcp` },
+      )(request);
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;

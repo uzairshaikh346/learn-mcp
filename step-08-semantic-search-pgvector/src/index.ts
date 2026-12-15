@@ -10,6 +10,7 @@ import type { Identity } from "./identity";
 import { consentPage, signInPage } from "./pages";
 import { withDb, withTenantTx } from "./db";
 import { getTenantSettings } from "./tenant";
+import { addPassage, searchPassages } from "./search";
 import {
   answerBusinessQuestion,
   BUSINESS_QUESTIONS,
@@ -27,7 +28,7 @@ const errorResult = (text: string) => ({
 });
 
 function createServer() {
-  const server = new McpServer({ name: "learn-mcp-step-07", version: "1.0.0" });
+  const server = new McpServer({ name: "learn-mcp-step-08", version: "1.0.0" });
 
   server.registerTool(
     "describe_schema",
@@ -165,6 +166,54 @@ function createServer() {
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : "Could not create order.");
       }
+    },
+  );
+
+  server.registerTool(
+    "add_passage",
+    {
+      description:
+        "Embed and store a company knowledge passage in Neon pgvector (1024-dim bge-m3) scoped to the signed-in user's company.",
+      inputSchema: z.object({
+        source: z.string().min(1).max(120).describe("Document or policy source name"),
+        title: z.string().min(1).max(160).describe("Short passage title"),
+        content: z.string().min(1).max(4000).describe("Passage text"),
+      }),
+      annotations: { destructiveHint: false },
+    },
+    async ({ source, title, content }) => {
+      const { orgId } = currentIdentity();
+      const saved = await withTenantTx(orgId, (client) =>
+        addPassage(client, orgId, { source, title, content }),
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(saved, null, 2) }],
+        structuredContent: saved,
+      };
+    },
+  );
+
+  server.registerTool(
+    "search_passages",
+    {
+      description:
+        "Semantic search over the signed-in user's company passages using bge-m3 and pgvector. Cites matching passages or abstains if none meet the similarity threshold.",
+      inputSchema: z.object({
+        query: z.string().min(1).max(500).describe("Natural-language search query"),
+        limit: z.number().int().min(1).max(10).default(5),
+        minScore: z.number().min(0).max(1).default(0.45),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query, limit, minScore }) => {
+      const { orgId } = currentIdentity();
+      const result = await withTenantTx(orgId, (client) =>
+        searchPassages(client, orgId, query, { limit, minScore }),
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        structuredContent: result,
+      };
     },
   );
 
