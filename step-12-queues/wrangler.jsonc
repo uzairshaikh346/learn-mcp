@@ -1,0 +1,46 @@
+{
+  "name": "learn-mcp-step-12",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-19",
+  "alias": {
+  "zod/v4": "zod"
+},
+  "ai": {
+    "binding": "AI"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "USER_STATE",
+        "class_name": "UserState"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["UserState"]
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "queue": "learn-mcp-step-12-imports",
+        "binding": "IMPORT_QUEUE"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "learn-mcp-step-12-imports",
+        "max_batch_size": 10
+      }
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-12-auth",
+      "database_id": "14d9e9b8-9681-44a8-86c3-65c2cbb4f3d6"
+    }
+  ]
+}
