@@ -1,0 +1,53 @@
+{
+  "name": "learn-mcp-step-13",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-20",
+  "alias": {
+  "zod/v4": "zod"
+},
+  "ai": {
+    "binding": "AI"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "USER_STATE",
+        "class_name": "UserState"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["UserState"]
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "queue": "learn-mcp-step-13-imports",
+        "binding": "IMPORT_QUEUE"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "learn-mcp-step-13-imports",
+        "max_batch_size": 10
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "name": "learn-mcp-step-13-order-workflow",
+      "binding": "ORDER_WORKFLOW",
+      "class_name": "OrderWorkflow"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-13-auth",
+      "database_id": "c0216687-fddb-434b-842c-408ead1846e0"
+    }
+  ]
+}
