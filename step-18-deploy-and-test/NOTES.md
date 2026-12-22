@@ -3,7 +3,7 @@
 Live `/mcp` URL: https://learn-mcp-step-18.m786uzair00.workers.dev/mcp
 
 ## Project defence
-- Video link: <add-your-recording-link>
+- Video link: https://youtu.be/R7kkwDtG-9s
 
 ## What I built
 - Deployed the full production Stockroom MCP server (`learn-mcp-step-18`) with D1 auth, Neon Postgres (3NF + pgvector), Durable Objects, Queues, Workflows, MCP Apps widget, and structured observability.
